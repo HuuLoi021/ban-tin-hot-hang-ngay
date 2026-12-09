@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bản tin hot hằng ngày</title>
+<script src="/preload.js"></script>
+<style>
+body{margin:0;background:var(--background,#1c1b22);color:var(--foreground,#fff);font:15px/1.5 "Segoe UI",Arial,sans-serif}
+main{max-width:520px;margin:0 auto;padding:16px}
+h1{margin:0 0 4px;font-size:21px}
+h2{margin:18px 0 4px;font-size:18px;line-height:1.35}
+.luoi{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:18px 0 10px}
+.rong{grid-column:1/-1}
+button{padding:16px 10px;border:0;border-radius:12px;background:#ffd24a;color:#1c1b22;font:700 16px "Segoe UI",Arial,sans-serif;cursor:pointer}
+button:hover,button:focus-visible{outline:3px solid var(--foreground,#fff)}
+button:disabled{opacity:.5;cursor:wait}
+button.phu{padding:8px 12px;font-size:13px;margin-top:8px}
+#bao{min-height:1.5em;white-space:pre-wrap}
+.o{border:1px solid var(--border,#45434f);border-radius:12px;padding:12px;margin:10px 0}
+.o b{display:block}
+.so{font-size:26px;font-weight:700}
+.nho{font-size:13px;opacity:.7}
+a{color:var(--link,#8ab4ff)}
+[hidden]{display:none}
+</style>
+</head>
+<body>
+<main>
+<h1>Bản tin hot hằng ngày</h1>
+<h2>Hôm nay bạn muốn xem tin gì?</h2>
+<div>Bấm một nút. Agent đi đọc tin và hiện kết quả ở dưới.</div>
+
+<div class="luoi">
+<button data-chude="gia-vang">Giá vàng</button>
+<button data-chude="vi-mo">Kinh tế vĩ mô</button>
+<button data-chude="ha-tang">Hạ tầng mới</button>
+<button data-chude="drama">Drama mới</button>
+<button data-chude="ai-moi" class="rong">AI có gì mới</button>
+</div>
+<div id="bao" role="status"></div>
+<button id="xemchat" class="phu" hidden>Mở chat của agent</button>
+<div id="ketqua"></div>
+<p class="nho">Bản tổng quan, chỉ để tham khảo. Đây không phải lời khuyên đầu tư. (Bản 7)</p>
+</main>
+
+<script>
+const o = id => document.getElementById(id);
+const VIEC = {
+  "gia-vang": "Làm bản tin giá vàng nhẫn và vàng miếng hôm nay.",
+  "vi-mo": "Làm bản tin kinh tế vĩ mô Việt Nam mới nhất.",
+  "ha-tang": "Làm bản tin hạ tầng mới ở Việt Nam trong tuần: đường, cầu, sân bay, metro.",
+  "drama": "Làm bản tin drama mới trong tuần mà báo chính thống đã đăng.",
+  "ai-moi": "Làm bản tin AI có gì mới trong tuần."
+};
+const nuts = [...document.querySelectorAll("button[data-chude]")];
+const coAntigravity = !!(window.sidecar && window.sidecar.agent);
+let hen = null, maDangCho = "";
+
+const luu = (k, v) => { try { localStorage.setItem("bantin-" + k, v); } catch (e) {} };
+const lay = k => { try { return localStorage.getItem("bantin-" + k) || ""; } catch (e) { return ""; } };
+
+// Câu trả lời của agentapi có thể lồng nhiều lớp, nên tìm mã chat ở mọi lớp.
+function timMa(x) {
+  if (!x || typeof x !== "object") return "";
+  for (const k of ["conversationId", "conversation_id"]) if (typeof x[k] === "string") return x[k];
+  for (const v of Object.values(x)) { const m = timMa(v); if (m) return m; }
+  return "";
+}
+
+// Chép bằng ô ẩn trước, vì trong khung nhúng đôi khi lệnh chép kiểu mới bị chặn.
+async function chep(s) {
+  const t = document.createElement("textarea");
+  t.value = s; t.style.position = "fixed"; t.style.opacity = "0";
+  document.body.appendChild(t); t.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch (e) {}
+  t.remove();
+  if (!ok) { try { await navigator.clipboard.writeText(s); ok = true; } catch (e) {} }
+  return ok;
+}
+async function duPhong(cau) {
+  const ok = await chep(cau);
+  o("bao").textContent = ok
+    ? "Đã chép sẵn câu lệnh.\nBạn bấm New Conversation, dán vào (Ctrl+V) rồi Enter."
+    : "Bạn chép câu này, dán vào chat mới:\n" + cau;
+}
+
+// Chữ lấy từ web nên chỉ gắn bằng textContent, không dùng innerHTML.
+function them(cha, the, noiDung, lop) {
+  const e = document.createElement(the);
+  if (noiDung) e.textContent = noiDung;
+  if (lop) e.className = lop;
+  cha.appendChild(e);
+  return e;
+}
+function ve(b) {
+  const kq = o("ketqua");
+  kq.textContent = "";
+  them(kq, "h2", b.tieuDe);
+  if (b.capNhat) them(kq, "div", "Cập nhật " + b.capNhat, "nho");
+  b.muc.forEach(m => {
+    const hop = them(kq, "div", "", "o");
+    them(hop, "b", m.ten);
+    if (m.so) them(hop, "div", m.so, "so");
+    if (m.moTa) them(hop, "div", m.moTa);
+    const n = them(hop, "div", "Nguồn: ", "nho");
+    if (m.link) { const a = them(n, "a", m.nguon || m.link); a.href = m.link; a.target = "_blank"; a.rel = "noopener noreferrer"; }
+    else n.textContent += m.nguon || "chưa rõ";
+    if (m.luc) n.appendChild(document.createTextNode(" · " + m.luc));
+  });
+  if (b.ghiChu) them(kq, "p", b.ghiChu, "nho");
+}
+
+function xongViec() {
+  clearTimeout(hen); hen = null;
+  nuts.forEach(n => n.disabled = false);
+  luu("cho", "");
+}
+function choKetQua(ma, batDau) {
+  maDangCho = ma;
+  o("xemchat").hidden = false;
+  nuts.forEach(n => n.disabled = true);
+  const hoi = async () => {
+    let r = { trangThai: "cho" };
+    try {
+      const res = await window.sidecar.fetch("/api/ketqua", { method: "POST", body: JSON.stringify({ id: ma }) });
+      if (res.ok) r = await res.json();
+      else if (res.status === 404) r = { trangThai: "cu" };
+    } catch (e) { console.error(e); }
+    if (r.trangThai === "cu") { o("bao").textContent = "Bảng đang chạy bản cũ.\nVào Plugins, tắt \"Bản tin hot hằng ngày\" rồi bật lại."; return xongViec(); }
+    if (r.trangThai === "xong") { ve(r.banTin); luu("moi", JSON.stringify(r.banTin)); o("bao").textContent = ""; return xongViec(); }
+    if (r.trangThai === "sai") { o("bao").textContent = "Bảng không đọc được kết quả.\nBạn mở chat của agent để xem."; return xongViec(); }
+    if (r.trangThai === "hong") { o("bao").textContent = "Agent trả lời chưa đúng mẫu. Mở chat để đọc."; return xongViec(); }
+    const giay = Math.round((Date.now() - batDau) / 1000);
+    if (giay > 600) { o("bao").textContent = "Chờ quá lâu. Mở chat của agent để xem."; return xongViec(); }
+    o("bao").textContent = `Agent đang đọc tin... ${giay} giây.` + (giay > 30 ? "\nChờ lâu? Mở chat của agent, xem có ô hỏi quyền không." : "");
+    hen = setTimeout(hoi, 3000);
+  };
+  hoi();
+}
+
+o("xemchat").addEventListener("click", () => window.sidecar.ui.toggleConversation(maDangCho));
+
+nuts.forEach(nut => nut.addEventListener("click", async () => {
+  const cau = "Dùng skill ban-tin-hot-hang-ngay. " + VIEC[nut.dataset.chude] +" Trả lời đúng mẫu bản tin trong skill.";
+  if (!coAntigravity) { await duPhong(cau); return; }
+  nuts.forEach(n => n.disabled = true);
+  o("ketqua").textContent = "";
+  o("xemchat").hidden = true;
+  o("bao").textContent = "Đang giao việc cho agent...";
+  let ma = "";
+  try {
+    ma = timMa(await window.sidecar.agent.startConversation(cau));
+  } catch (e) {
+    console.error(e);
+    nuts.forEach(n => n.disabled = false);
+    await duPhong(cau);
+    return;
+  }
+  if (!ma) {
+    nuts.forEach(n => n.disabled = false);
+    o("bao").textContent = "Đã tạo chat mới. Bạn mở chat đó để xem kết quả.";
+    return;
+  }
+  const batDau = Date.now();
+  luu("cho", JSON.stringify({ ma, batDau }));
+  choKetQua(ma, batDau);
+}));
+
+if (!coAntigravity) o("bao").textContent = "Đây là bản xem thử. Bấm nút sẽ chép sẵn câu lệnh.";
+else {
+  // Mở lại bảng thì hiện bản gần nhất, hoặc chờ tiếp việc đang dở.
+  try { if (lay("moi")) ve(JSON.parse(lay("moi"))); } catch (e) {}
+  try { const c = JSON.parse(lay("cho") || "null"); if (c) choKetQua(c.ma, c.batDau); } catch (e) {}
+}
+</script>
+</body>
+</html>
